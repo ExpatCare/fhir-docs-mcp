@@ -12,9 +12,8 @@ MCP server exposing FHIR R5 (5.0.0) resource definitions from the official HL7 J
 uv sync                                                       # install deps
 uv run fhir-mcp                                               # run server (stdio)
 uv run fastmcp dev inspector src/fhir_mcp/server.py:mcp       # interactive inspector
+uv run pytest                                                 # run tests
 ```
-
-No test suite yet.
 
 ## Architecture
 
