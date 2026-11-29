@@ -1,7 +1,7 @@
 [project]
 name = "fhir-docs-mcp"
 version = "0.1.0"
-description = "MCP server for exploring FHIR R4 StructureDefinitions"
+description = "MCP server for exploring FHIR R5 (5.0.0) StructureDefinitions"
 requires-python = ">=3.11"
 dependencies = [
     "fastmcp>=4.2,<5",

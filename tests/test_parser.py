@@ -1,3 +1,5 @@
+import pytest
+
 from fhir_mcp.parser import FHIRIndex
 
 FHIR_PATIENT = "Patient"
@@ -6,6 +8,9 @@ FHIR_PATIENT_CONTACT = "Patient.contact"
 FHIR_PATIENT_CONTACT_NAME = "Patient.contact.name"
 FHIR_PATIENT_CONTACT_RELATIONSHIP = "Patient.contact.relationship"
 FHIR_PATIENT_MULTIPLE_BIRTH = "Patient.multipleBirth[x]"
+FHIR_QUESTIONNAIRE = "Questionnaire"
+FHIR_QUESTIONNAIRE_ITEM = "Questionnaire.item"
+FHIR_QUESTIONNAIRE_NESTED_ITEM = "Questionnaire.item.item"
 TYPE_HUMAN_NAME = "HumanName"
 
 
@@ -41,3 +46,17 @@ def test_search_elements(fhir_index: FHIRIndex) -> None:
     results = fhir_index.search_elements("MULTIPLE BIRTH")
 
     assert any(element.path == FHIR_PATIENT_MULTIPLE_BIRTH for element in results)
+
+
+@pytest.mark.parametrize("path", [FHIR_QUESTIONNAIRE_NESTED_ITEM, "Questionnaire.item.item.item"])
+def test_get_content_reference_children(fhir_index: FHIRIndex, path: str) -> None:
+    _, target_children = fhir_index.get_backbone_children(FHIR_QUESTIONNAIRE, FHIR_QUESTIONNAIRE_ITEM)
+    description, children = fhir_index.get_backbone_children(FHIR_QUESTIONNAIRE, path)
+
+    assert description
+    assert [child.path for child in children] == [
+        f"{path}.{child.path.rsplit('.', 1)[-1]}" for child in target_children
+    ]
+    nested_item = next(child for child in children if child.path == f"{path}.item")
+    assert nested_item.is_backbone
+    assert nested_item.type_display == f"see {FHIR_QUESTIONNAIRE_ITEM}"

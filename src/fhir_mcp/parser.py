@@ -13,6 +13,8 @@ KEY_RESOURCE_TYPE = "resourceType"
 KEY_SNAPSHOT = "snapshot"
 KEY_ELEMENT = "element"
 KEY_PATH = "path"
+KEY_ID = "id"
+KEY_CONTENT_REFERENCE = "contentReference"
 KEY_MIN = "min"
 KEY_MAX = "max"
 KEY_TYPE = "type"
@@ -37,6 +39,7 @@ TYPE_BACKBONE_ELEMENT = "BackboneElement"
 TYPE_REFERENCE = "Reference"
 POLYMORPHIC_MARKER = "[x]"
 FHIR_STRUCTURE_URL_PREFIX = "http://hl7.org/fhir/StructureDefinition/"
+FHIR_LOCAL_REFERENCE_PREFIX = "#"
 
 # ---------------------------------------------------------------------------
 # Filter / default constants
@@ -62,6 +65,14 @@ DEFINITIONS_REL_PATH = Path("definitions/definitions.json/profiles-resources.jso
 # ---------------------------------------------------------------------------
 # Data structures
 # ---------------------------------------------------------------------------
+class UnknownResourceError(KeyError):
+    """The requested resource type is absent from the index."""
+
+
+class BackbonePathError(ValueError):
+    """The requested path cannot be expanded within the resource."""
+
+
 @dataclass(frozen=True, slots=True)
 class ElementInfo:
     path: str
@@ -107,13 +118,15 @@ def _format_type(type_list: list[dict]) -> str:
     return " | ".join(parts)
 
 
-def _make_element_info(raw: dict) -> ElementInfo:
+def _make_element_info(raw: dict, path: str | None = None) -> ElementInfo:
     """Convert a raw FHIR element dict into an `ElementInfo`."""
-    path: str = raw.get(KEY_PATH, "")
+    if path is None:
+        path = raw.get(KEY_PATH, "")
     type_list: list[dict] = raw.get(KEY_TYPE, [])
     binding = raw.get(KEY_BINDING, {})
+    reference = raw.get(KEY_CONTENT_REFERENCE)
 
-    is_backbone = any(
+    is_backbone = bool(reference) or any(
         t.get(KEY_CODE) == TYPE_BACKBONE_ELEMENT for t in type_list
     )
     is_polymorphic = POLYMORPHIC_MARKER in path
@@ -122,7 +135,11 @@ def _make_element_info(raw: dict) -> ElementInfo:
         path=path,
         min=raw.get(KEY_MIN, 0),
         max=raw.get(KEY_MAX, "0"),
-        type_display=_format_type(type_list),
+        type_display=(
+            f"see {reference.removeprefix(FHIR_LOCAL_REFERENCE_PREFIX)}"
+            if reference
+            else _format_type(type_list)
+        ),
         short=raw.get(KEY_SHORT, ""),
         is_backbone=is_backbone,
         is_polymorphic=is_polymorphic,
@@ -184,11 +201,11 @@ class FHIRIndex:
         """Return *(canonical_name, root_definition, top_level_elements)*.
 
         Top-level elements are depth-1 only; infrastructure elements are
-        filtered out.  Raises ``KeyError`` if *resource_type* is unknown.
+        filtered out. Raises ``UnknownResourceError`` if *resource_type* is unknown.
         """
         key = resource_type.lower()
         if key not in self._resources:
-            raise KeyError(resource_type)
+            raise UnknownResourceError(resource_type)
 
         sd = self._resources[key]
         canonical = self._resource_names[key]
@@ -207,43 +224,49 @@ class FHIRIndex:
     def get_backbone_children(
         self, resource_type: str, path: str
     ) -> tuple[str, list[ElementInfo]]:
-        """Return *(parent_short_desc, direct_children)* for a BackboneElement.
+        """Return *(parent_short_desc, direct_children)* for an expandable element.
 
-        Raises ``KeyError`` if the resource is unknown or ``ValueError`` if
-        the path is not a BackboneElement inside that resource.
+        Raises ``UnknownResourceError`` for unknown resources and
+        ``BackbonePathError`` for paths that cannot be expanded.
         """
         key = resource_type.lower()
         if key not in self._resources:
-            raise KeyError(resource_type)
+            raise UnknownResourceError(resource_type)
 
         sd = self._resources[key]
         elements = sd[KEY_SNAPSHOT][KEY_ELEMENT]
 
-        # Find the parent element
-        parent_raw = None
-        for el in elements:
-            if el.get(KEY_PATH) == path:
-                parent_raw = el
-                break
+        # Follow references at each step so paths created by a previous
+        # expansion can themselves be expanded.
+        by_path = {el[KEY_PATH]: el for el in elements}
+        resolved_path = ""
+        for segment in path.split("."):
+            resolved_path = f"{resolved_path}.{segment}" if resolved_path else segment
+            parent = by_path.get(resolved_path)
+            if parent is None:
+                raise BackbonePathError(f"Path '{path}' not found in {resource_type}")
+            if reference := parent.get(KEY_CONTENT_REFERENCE):
+                target_id = reference.removeprefix(FHIR_LOCAL_REFERENCE_PREFIX)
+                target = next(
+                    (el for el in elements if el.get(KEY_ID) == target_id), None
+                )
+                if target is None:
+                    raise BackbonePathError(
+                        f"Path '{path}' references missing element '{target_id}'"
+                    )
+                resolved_path = target[KEY_PATH]
 
-        if parent_raw is None:
-            raise ValueError(f"Path '{path}' not found in {resource_type}")
+        parent_info = _make_element_info(parent)
+        if not parent_info.is_backbone:
+            raise BackbonePathError(f"Path '{path}' is not a {TYPE_BACKBONE_ELEMENT}")
 
-        parent_types = parent_raw.get(KEY_TYPE, [])
-        is_backbone = any(
-            t.get(KEY_CODE) == TYPE_BACKBONE_ELEMENT for t in parent_types
-        )
-        if not is_backbone:
-            raise ValueError(f"Path '{path}' is not a BackboneElement")
-
-        parent_short = parent_raw.get(KEY_SHORT, "")
-        children = _get_direct_children(elements, path)
+        children = _get_direct_children(elements, resolved_path)
         infos = [
-            _make_element_info(el)
+            _make_element_info(el, f"{path}.{_leaf_name(el[KEY_PATH])}")
             for el in children
             if _leaf_name(el[KEY_PATH]) not in INFRASTRUCTURE_ELEMENT_NAMES
         ]
-        return parent_short, infos
+        return parent_info.short, infos
 
     def search_elements(
         self, keyword: str, limit: int = DEFAULT_SEARCH_LIMIT
