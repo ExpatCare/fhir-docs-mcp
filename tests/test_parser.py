@@ -1,4 +1,9 @@
-from fhir_mcp.parser import FHIRIndex
+import json
+from pathlib import Path
+
+import pytest
+
+from fhir_mcp.parser import DEFINITIONS_PATH_ENV, KEY_ENTRY, FHIRIndex, load_index
 
 FHIR_PATIENT = "Patient"
 FHIR_PATIENT_NAME = "Patient.name"
@@ -14,6 +19,44 @@ def test_load_index(fhir_index: FHIRIndex) -> None:
 
     assert FHIR_PATIENT in resources
     assert resources == sorted(resources)
+
+
+def test_load_index_uses_path_override(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    bundle_path = tmp_path / "bundle.json"
+    bundle_path.write_text(json.dumps({KEY_ENTRY: []}), encoding="utf-8")
+    monkeypatch.setenv(DEFINITIONS_PATH_ENV, str(bundle_path))
+
+    assert load_index().list_resources() == []
+
+
+def test_load_index_reports_missing_override(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    bundle_path = tmp_path / "missing.json"
+    monkeypatch.setenv(DEFINITIONS_PATH_ENV, str(bundle_path))
+
+    with pytest.raises(FileNotFoundError, match="FHIR definitions bundle not found") as error:
+        load_index()
+    assert str(bundle_path) in str(error.value)
+    assert DEFINITIONS_PATH_ENV in str(error.value)
+
+
+def test_load_index_reports_lfs_pointer(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    bundle_path = tmp_path / "bundle.json"
+    bundle_path.write_text(
+        "version https://git-lfs.github.com/spec/v1\n"
+        f"oid sha256:{'0' * 64}\n"
+        "size 45770841\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setenv(DEFINITIONS_PATH_ENV, str(bundle_path))
+
+    with pytest.raises(ValueError, match="unhydrated Git LFS pointer"):
+        load_index()
 
 
 def test_get_resource_summary(fhir_index: FHIRIndex) -> None:
