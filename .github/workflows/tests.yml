@@ -17,4 +17,16 @@ jobs:
         with:
           lfs: true
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - name: Verify FHIR bundle hydration
+        run: |
+          bundle=definitions/definitions.json/profiles-resources.json
+          git show "HEAD:$bundle" | git lfs pointer --file="$bundle" --stdin
       - run: uv run pytest
+      - name: Smoke-test installed wheel outside the checkout
+        run: |
+          smoke_dir=$(mktemp -d "${RUNNER_TEMP}/fhir-mcp-wheel.XXXXXX")
+          uv build --wheel --out-dir "$smoke_dir"
+          cd "$smoke_dir"
+          uv venv
+          uv pip install ./*.whl
+          .venv/bin/python -c 'from fhir_mcp.parser import load_index; assert load_index().get_resource_summary("Patient")[0] == "Patient"'

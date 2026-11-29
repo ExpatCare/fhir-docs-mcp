@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+import os
 from dataclasses import dataclass
+from importlib.resources import files
 from pathlib import Path
 
 # ---------------------------------------------------------------------------
@@ -57,6 +59,9 @@ INFRASTRUCTURE_ELEMENT_NAMES: frozenset[str] = frozenset(
 DEFAULT_SEARCH_LIMIT = 30
 
 DEFINITIONS_REL_PATH = Path("definitions/definitions.json/profiles-resources.json")
+PACKAGED_DEFINITIONS_PATH = ("data", DEFINITIONS_REL_PATH.name)
+DEFINITIONS_PATH_ENV = "FHIR_MCP_DEFINITIONS_PATH"
+LFS_POINTER_HEADER = "version https://git-lfs.github.com/spec/v1"
 
 
 # ---------------------------------------------------------------------------
@@ -270,14 +275,34 @@ class FHIRIndex:
 def load_index(base_dir: Path | None = None) -> FHIRIndex:
     """Load the FHIR R5 profiles-resources bundle and return a `FHIRIndex`.
 
-    *base_dir* defaults to the project root (two levels up from this file's
-    package directory).
+    An explicit *base_dir* uses the repository layout. Otherwise, use
+    FHIR_MCP_DEFINITIONS_PATH if set, then the packaged bundle or source checkout.
     """
-    if base_dir is None:
-        # src/fhir_mcp/parser.py -> src/fhir_mcp -> src -> project root
-        base_dir = Path(__file__).resolve().parent.parent.parent
+    override = os.environ.get(DEFINITIONS_PATH_ENV)
+    if base_dir is not None:
+        path = base_dir / DEFINITIONS_REL_PATH
+    elif override is not None:
+        path = Path(override)
+    else:
+        path = files(__package__).joinpath(*PACKAGED_DEFINITIONS_PATH)
+        if not path.is_file():
+            # Editable installs import directly from src/fhir_mcp.
+            checkout_path = Path(__file__).resolve().parents[2] / DEFINITIONS_REL_PATH
+            if checkout_path.is_file():
+                path = checkout_path
 
-    path = base_dir / DEFINITIONS_REL_PATH
-    with path.open() as f:
-        bundle = json.load(f)
-    return FHIRIndex(bundle)
+    try:
+        with path.open(encoding="utf-8") as bundle_file:
+            if bundle_file.read(len(LFS_POINTER_HEADER)) == LFS_POINTER_HEADER:
+                raise ValueError(
+                    f"FHIR definitions bundle at {path} is an unhydrated Git LFS "
+                    f"pointer. Run 'git lfs pull' in the checkout or set "
+                    f"{DEFINITIONS_PATH_ENV} to a hydrated bundle."
+                )
+            bundle_file.seek(0)
+            return FHIRIndex(json.load(bundle_file))
+    except FileNotFoundError as exc:
+        raise FileNotFoundError(
+            f"FHIR definitions bundle not found at {path}. "
+            f"Set {DEFINITIONS_PATH_ENV} to an existing bundle file."
+        ) from exc
