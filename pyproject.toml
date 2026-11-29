@@ -19,3 +19,6 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/fhir_mcp"]
+
+[tool.hatch.build.targets.wheel.force-include]
+"definitions/definitions.json/profiles-resources.json" = "fhir_mcp/data/profiles-resources.json"
