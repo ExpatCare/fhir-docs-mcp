@@ -1,26 +1,22 @@
 # fhir-docs-mcp
 
-An MCP server that gives LLMs accurate access to **FHIR R5 (5.0.0)** resource definitions — so they stop guessing schemas and start looking them up.
-
-Built on the official HL7 StructureDefinition JSON bundle. Ships all 162 R5 resources, no network calls needed.
-
-## Why
-
-LLMs frequently hallucinate FHIR field names, cardinalities, and data types. This server lets Claude (or any MCP client) look up the real structure of any FHIR resource on demand — mandatory fields, types, value set bindings, and all.
+An MCP server for looking up **FHIR R5 (5.0.0)** resource definitions. It bundles the official HL7 StructureDefinition data for all 162 R5 resources and serves it locally.
 
 ## Tools
 
-| Tool | What it does |
-|------|-------------|
-| `get_resource_definition` | Top-level elements of a resource (e.g. Patient, Observation) |
-| `get_backbone_element` | Drill into nested BackboneElements (e.g. Patient.contact) |
-| `search_fhir_elements` | Keyword search across all 162 resources |
+| Tool | Parameters | What it does |
+|------|------------|--------------|
+| `get_resource_definition` | `resource_type` | Lists a resource's top-level elements, with cardinalities, types, and value set bindings where present. |
+| `get_backbone_element` | `resource_type`, `path` (full dotted path) | Lists child elements of a BackboneElement or expands a `contentReference` such as `Questionnaire.item.item`. |
+| `search_fhir_elements` | `keyword` (non-blank), optional `resource_type`, `offset` (default 0), `limit` (default 30, range 1–100) | Searches all resources or a single resource, ranking path matches first, then short descriptions, then definitions. Use `offset` to skip ranked matches. |
+
+The tools omit infrastructure elements and advertise MCP read-only, idempotent, and closed-world annotations. Invalid inputs are returned as MCP tool errors. Unknown resource types include did-you-mean suggestions when close matches exist.
 
 ### Example output
 
 **`get_resource_definition("Patient")`**
 
-```
+```text
 ============================================================
   Patient
 ============================================================
@@ -40,22 +36,19 @@ Information about an individual or animal receiving health care services
   name (0..*) : HumanName
       A name associated with the patient
 
+  telecom (0..*) : ContactPoint
+      A contact detail for the individual
+
   gender (0..1) : code
       male | female | other | unknown
       binding: required (http://hl7.org/fhir/ValueSet/administrative-gender|5.0.0)
 
-  deceased[x] (0..1) : boolean | dateTime
-      Indicates if the individual is deceased or not
-
-  contact (0..*) : BackboneElement
-      A contact party (e.g. guardian, partner, friend) for the patient
-       → use get_backbone_element to expand
-  ...
+…
 ```
 
 **`get_backbone_element("Patient", "Patient.contact")`**
 
-```
+```text
 ============================================================
   Patient  —  Patient.contact
 ============================================================
@@ -73,25 +66,58 @@ A contact party (e.g. guardian, partner, friend) for the patient
   name (0..1) : HumanName
       A name associated with the contact person
 
+  telecom (0..*) : ContactPoint
+      A contact detail for the person
+
+  address (0..1) : Address
+      Address for the contact person
+
+  gender (0..1) : code
+      male | female | other | unknown
+      binding: required (http://hl7.org/fhir/ValueSet/administrative-gender|5.0.0)
+
   organization (0..1) : Reference(Organization)
       Organization that is associated with the contact
-  ...
+
+  period (0..1) : Period
+      The period during which this contact person or organization is valid to be contacted relating to this patient
+```
+
+**`search_fhir_elements("contact", resource_type="Patient", limit=2)`**
+
+```text
+Search results for 'contact' (2 matches):
+
+  Patient.contact (0..*) : BackboneElement
+      A contact party (e.g. guardian, partner, friend) for the patient
+
+  Patient.contact.relationship (0..*) : CodeableConcept
+      The kind of relationship
+
+
+(More matches available. Repeat the search with offset=2.)
 ```
 
 ## Setup
 
-Requires Python 3.11+ and [uv](https://docs.astral.sh/uv/).
+Requires Python 3.11+. The install includes the FHIR definitions bundle. Set `FHIR_MCP_DEFINITIONS_PATH` to the path of a local `profiles-resources.json` to override it.
+
+For a Git-based install, have Git LFS installed. Run with `uvx`, or install with pip and run `fhir-mcp`.
 
 ```bash
-git clone https://github.com/maximecharriere/fhir-docs-mcp.git
-cd fhir-docs-mcp
-uv sync
+uvx --lfs --from git+https://github.com/ExpatCare/fhir-docs-mcp.git fhir-mcp
+```
+
+```bash
+git lfs install
+python -m pip install git+https://github.com/ExpatCare/fhir-docs-mcp.git
+fhir-mcp
 ```
 
 ### Add to Claude Code
 
 ```bash
-claude mcp add fhir-r5 -- uv run --directory /path/to/fhir-docs-mcp fhir-mcp
+claude mcp add fhir-r5 -- uvx --lfs --from git+https://github.com/ExpatCare/fhir-docs-mcp.git fhir-mcp
 ```
 
 ### Add to Claude Desktop
@@ -102,8 +128,8 @@ Add this to your Claude Desktop config (`~/Library/Application Support/Claude/cl
 {
   "mcpServers": {
     "fhir-r5": {
-      "command": "uv",
-      "args": ["run", "--directory", "/path/to/fhir-docs-mcp", "fhir-mcp"]
+      "command": "uvx",
+      "args": ["--lfs", "--from", "git+https://github.com/ExpatCare/fhir-docs-mcp.git", "fhir-mcp"]
     }
   }
 }
@@ -111,25 +137,20 @@ Add this to your Claude Desktop config (`~/Library/Application Support/Claude/cl
 
 ### Development
 
-Run the MCP Inspector to test tools interactively:
+Clone the repository with Git LFS installed, then fetch the bundle, install dependencies with [uv](https://docs.astral.sh/uv/), and run the tests:
+
+```bash
+git clone https://github.com/ExpatCare/fhir-docs-mcp.git
+cd fhir-docs-mcp
+git lfs pull
+uv sync
+uv run pytest
+```
+
+Run the MCP Inspector to test the tools interactively:
 
 ```bash
 uv run fastmcp dev inspector src/fhir_mcp/server.py:mcp
-```
-
-## Project structure
-
-```
-fhir-docs-mcp/
-├── definitions/
-│   └── definitions.json/
-│       └── profiles-resources.json   # Official HL7 FHIR R5 bundle
-├── src/
-│   └── fhir_mcp/
-│       ├── __init__.py
-│       ├── parser.py                 # FHIR JSON parsing (no MCP dependency)
-│       └── server.py                 # MCP server, tools, formatting
-└── pyproject.toml
 ```
 
 ## License
