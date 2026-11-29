@@ -1,0 +1,43 @@
+from fhir_mcp.parser import FHIRIndex
+
+FHIR_PATIENT = "Patient"
+FHIR_PATIENT_NAME = "Patient.name"
+FHIR_PATIENT_CONTACT = "Patient.contact"
+FHIR_PATIENT_CONTACT_NAME = "Patient.contact.name"
+FHIR_PATIENT_CONTACT_RELATIONSHIP = "Patient.contact.relationship"
+FHIR_PATIENT_MULTIPLE_BIRTH = "Patient.multipleBirth[x]"
+TYPE_HUMAN_NAME = "HumanName"
+
+
+def test_load_index(fhir_index: FHIRIndex) -> None:
+    resources = fhir_index.list_resources()
+
+    assert FHIR_PATIENT in resources
+    assert resources == sorted(resources)
+
+
+def test_get_resource_summary(fhir_index: FHIRIndex) -> None:
+    name, description, elements = fhir_index.get_resource_summary(FHIR_PATIENT.lower())
+    elements_by_path = {element.path: element for element in elements}
+
+    assert name == FHIR_PATIENT
+    assert description
+    assert elements_by_path[FHIR_PATIENT_NAME].type_display == TYPE_HUMAN_NAME
+    assert elements_by_path[FHIR_PATIENT_CONTACT].is_backbone
+    assert all(path.count(".") == 1 for path in elements_by_path)
+
+
+def test_get_backbone_children(fhir_index: FHIRIndex) -> None:
+    description, children = fhir_index.get_backbone_children(FHIR_PATIENT, FHIR_PATIENT_CONTACT)
+    children_by_path = {child.path: child for child in children}
+
+    assert description
+    assert children_by_path[FHIR_PATIENT_CONTACT_NAME].type_display == TYPE_HUMAN_NAME
+    assert FHIR_PATIENT_CONTACT_RELATIONSHIP in children_by_path
+    assert all(path.rsplit(".", 1)[0] == FHIR_PATIENT_CONTACT for path in children_by_path)
+
+
+def test_search_elements(fhir_index: FHIRIndex) -> None:
+    results = fhir_index.search_elements("MULTIPLE BIRTH")
+
+    assert any(element.path == FHIR_PATIENT_MULTIPLE_BIRTH for element in results)

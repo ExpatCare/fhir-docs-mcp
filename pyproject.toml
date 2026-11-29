@@ -4,8 +4,11 @@ version = "0.1.0"
 description = "MCP server for exploring FHIR R4 StructureDefinitions"
 requires-python = ">=3.11"
 dependencies = [
-    "fastmcp>=2.0.0",
+    "fastmcp>=4.2,<5",
 ]
+
+[dependency-groups]
+dev = ["pytest"]
 
 [project.scripts]
 fhir-mcp = "fhir_mcp.server:main"
