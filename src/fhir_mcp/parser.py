@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+from collections.abc import Iterable
 from dataclasses import dataclass
 from importlib.resources import files
 from pathlib import Path
@@ -274,21 +275,45 @@ class FHIRIndex:
         return parent_info.short, infos
 
     def search_elements(
-        self, keyword: str, limit: int = DEFAULT_SEARCH_LIMIT
+        self,
+        keyword: str,
+        limit: int = DEFAULT_SEARCH_LIMIT,
+        *,
+        resource_type: str | None = None,
+        offset: int = 0,
     ) -> list[ElementInfo]:
-        """Case-insensitive substring search across *short* and *definition*."""
-        kw = keyword.lower()
-        results: list[ElementInfo] = []
+        """Search by path, short description, and definition, in that order.
 
-        for sd in self._resources.values():
+        Matches within a tier stay in bundle order. The offset applies to the
+        ranked, filtered results. Raises ``UnknownResourceError`` for an unknown
+        resource filter.
+        """
+        resources: Iterable[dict] = self._resources.values()
+        if resource_type is not None:
+            key = resource_type.lower()
+            if key not in self._resources:
+                raise UnknownResourceError(resource_type)
+            resources = (self._resources[key],)
+
+        kw = keyword.lower()
+        path_matches: list[dict] = []
+        short_matches: list[dict] = []
+        definition_matches: list[dict] = []
+
+        for sd in resources:
             for el in sd[KEY_SNAPSHOT][KEY_ELEMENT]:
-                short = el.get(KEY_SHORT, "")
-                definition = el.get(KEY_DEFINITION, "")
-                if kw in short.lower() or kw in definition.lower():
-                    results.append(_make_element_info(el))
-                    if len(results) >= limit:
-                        return results
-        return results
+                path = el.get(KEY_PATH, "")
+                if _leaf_name(path) in INFRASTRUCTURE_ELEMENT_NAMES:
+                    continue
+                if kw in path.lower():
+                    path_matches.append(el)
+                elif kw in el.get(KEY_SHORT, "").lower():
+                    short_matches.append(el)
+                elif kw in el.get(KEY_DEFINITION, "").lower():
+                    definition_matches.append(el)
+
+        matches = path_matches + short_matches + definition_matches
+        return [_make_element_info(el) for el in matches[offset : offset + limit]]
 
 
 # ---------------------------------------------------------------------------
