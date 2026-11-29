@@ -54,15 +54,24 @@ TOOL_DESC_BACKBONE = (
     "(e.g. resource_type='Patient', path='Patient.contact')."
 )
 TOOL_DESC_SEARCH = (
-    "Search across all FHIR R5 resource elements by keyword. "
-    "Matches against the short description and definition fields."
+    "Search FHIR R5 resource elements by keyword in their name or dotted path, "
+    "short description, or definition, ranked in that order. "
+    "Use resource_type to restrict the search and offset and limit to page through matches."
 )
 PARAM_DESC_RESOURCE_TYPE = "FHIR R5 resource type, such as Patient or Observation."
 PARAM_DESC_PATH = "Full dotted element path, such as Patient.contact."
-PARAM_DESC_KEYWORD = "Non-blank keyword to match in element descriptions and definitions."
+PARAM_DESC_KEYWORD = "Non-blank keyword to match in element paths, descriptions, or definitions."
+PARAM_DESC_SEARCH_RESOURCE = "Restrict results to this FHIR R5 resource type, such as Patient."
+PARAM_DESC_SEARCH_OFFSET = "Number of ranked matches to skip."
+PARAM_DESC_SEARCH_LIMIT = "Maximum number of matches to return for this page."
+MAX_SEARCH_LIMIT = 100
 
 BACKBONE_HINT = "  \u2192 use get_backbone_element to expand"
-TRUNCATION_NOTE = "\n(Results capped at {limit} — refine your keyword for more specific results.)"
+SEARCH_NO_MATCHES = "No elements matched '{keyword}'."
+SEARCH_HEADER = "Search results for '{keyword}' ({count} matches):"
+SEARCH_ELEMENT_LINE = "  {path} ({min}..{max}) : {type_display}"
+SEARCH_SHORT_LINE = "\n      {short}"
+TRUNCATION_NOTE = "\n(More matches available. Repeat the search with offset={next_offset}.)"
 UNKNOWN_RESOURCE = "Unknown resource type '{resource_type}'."
 RESOURCE_SUGGESTIONS = " Did you mean: {names}?"
 BLANK_KEYWORD = "Search keyword must not be blank."
@@ -139,23 +148,24 @@ def _format_backbone_summary(
 
 
 def _format_search_results(
-    keyword: str, results: list[ElementInfo], limit: int
+    keyword: str, results: list[ElementInfo], next_offset: int | None
 ) -> str:
     """Format search results as text."""
     if not results:
-        return f"No elements matched '{keyword}'."
+        return SEARCH_NO_MATCHES.format(keyword=keyword)
 
-    lines = [f"Search results for '{keyword}' ({len(results)} matches):", ""]
+    lines = [SEARCH_HEADER.format(keyword=keyword, count=len(results)), ""]
     for el in results:
-        cardinality = f"{el.min}..{el.max}"
-        line = f"  {el.path} ({cardinality}) : {el.type_display}"
+        line = SEARCH_ELEMENT_LINE.format(
+            path=el.path, min=el.min, max=el.max, type_display=el.type_display
+        )
         if el.short:
-            line += f"\n      {el.short}"
+            line += SEARCH_SHORT_LINE.format(short=el.short)
         lines.append(line)
         lines.append("")
 
-    if len(results) >= limit:
-        lines.append(TRUNCATION_NOTE.format(limit=limit))
+    if next_offset is not None:
+        lines.append(TRUNCATION_NOTE.format(next_offset=next_offset))
     return "\n".join(lines)
 
 
@@ -248,13 +258,24 @@ def get_backbone_element(
 def search_fhir_elements(
     keyword: Annotated[str, Field(description=PARAM_DESC_KEYWORD)],
     ctx: Context,
+    resource_type: Annotated[str | None, Field(description=PARAM_DESC_SEARCH_RESOURCE)] = None,
+    offset: Annotated[int, Field(ge=0, description=PARAM_DESC_SEARCH_OFFSET)] = 0,
+    limit: Annotated[
+        int, Field(ge=1, le=MAX_SEARCH_LIMIT, description=PARAM_DESC_SEARCH_LIMIT)
+    ] = DEFAULT_SEARCH_LIMIT,
 ) -> str:
-    """Search for FHIR elements by keyword across all resources."""
+    """Search for FHIR elements by keyword."""
     if not keyword.strip():
         raise ToolError(BLANK_KEYWORD)
     index = _get_index(ctx)
-    results = index.search_elements(keyword, limit=DEFAULT_SEARCH_LIMIT)
-    return _format_search_results(keyword, results, DEFAULT_SEARCH_LIMIT)
+    try:
+        results = index.search_elements(
+            keyword, limit=limit + 1, resource_type=resource_type, offset=offset
+        )
+    except UnknownResourceError as exc:
+        raise _unknown_resource_error(index, exc.args[0]) from None
+    next_offset = offset + limit if len(results) > limit else None
+    return _format_search_results(keyword, results[:limit], next_offset)
 
 
 # ---------------------------------------------------------------------------
